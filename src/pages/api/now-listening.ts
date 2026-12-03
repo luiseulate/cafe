@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro'
-import { LASTFM_API_KEY, LASTFM_USERNAME } from 'astro:env/server'
+import { LASTFM_USERNAME } from 'astro:env/server'
 
 export const prerender = false
 
@@ -11,24 +11,17 @@ export interface NowListeningData {
 }
 
 interface LastFmTrack {
-  name: string
+  '@attr'?: { nowplaying?: 'true' }
+  album: { '#text': string }
   artist: { '#text': string }
+  name: string
   date?: { uts: string; '#text': string }
-  '@attr'?: { nowplaying: 'true' }
+  image: Array<{ '#text': string; size: string }>
 }
 
-interface LastFmSuccess {
-  recenttracks: {
-    track: LastFmTrack | LastFmTrack[]
-  }
+interface LastFmResponse {
+  track: LastFmTrack
 }
-
-interface LastFmError {
-  error: number
-  message: string
-}
-
-type LastFmResponse = LastFmSuccess | LastFmError
 
 const CACHE_TTL_MS = 30_000 // 30 seconds
 
@@ -44,41 +37,28 @@ function isCacheValid(): boolean {
 }
 
 async function fetchFromLastFm(): Promise<NowListeningData> {
-  const url = new URL('https://ws.audioscrobbler.com/2.0/')
-  url.searchParams.set('method', 'user.getrecenttracks')
-  url.searchParams.set('user', LASTFM_USERNAME)
-  url.searchParams.set('api_key', LASTFM_API_KEY)
-  url.searchParams.set('format', 'json')
-  url.searchParams.set('limit', '1')
-
-  const response = await fetch(url.toString(), {
-    headers: { 'User-Agent': 'astro-cafe' },
-    signal: AbortSignal.timeout(5_000),
-  })
+  const response = await fetch(
+    `https://lastfm-last-played.biancarosa.com.br/${LASTFM_USERNAME}/latest-song`,
+    {
+      headers: { 'User-Agent': 'astro-cafe' },
+      signal: AbortSignal.timeout(5_000),
+    },
+  )
 
   if (!response.ok) {
     throw new Error(`Last.fm HTTP ${response.status}: ${response.statusText}`)
   }
 
   const data: LastFmResponse = await response.json()
+  const track = data.track
 
-  if ('error' in data) {
-    throw new Error(`Last.fm API error ${data.error}: ${data.message}`)
-  }
-
-  const rawTracks = data.recenttracks.track
-  const tracks: LastFmTrack[] = Array.isArray(rawTracks)
-    ? rawTracks
-    : [rawTracks]
-  const track = tracks[0]
-
-  if (!track) {
+  if (!track?.name) {
     return { isPlaying: false, track: '', artist: '', playedAt: null }
   }
 
   const isPlaying = track['@attr']?.nowplaying === 'true'
   const playedAt =
-    isPlaying || !track.date
+    isPlaying || !track.date?.uts
       ? null
       : new Date(Number(track.date.uts) * 1000).toISOString()
 
